@@ -103,7 +103,15 @@ class PreviewVodPlayerTest {
             override fun save(key: String, bookmark: VodBookmark) {}
         }
         lateinit var controller: VodPlaybackController
-        fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+        fun shell(command: String): String =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+                .bufferedReader().use { it.readText() }
+        fun key(code: Int) {
+            // Native D-pad input, not generic IME/keyboard input on the API 35 image.
+            val output = shell("input dpad keyevent $code")
+            check(output.isBlank()) { "D-pad injection: $output" }
+            instrumentation.waitForIdleSync()
+        }
         fun focus(label: String) = compose.waitUntil(4000) {
             runCatching { compose.onNodeWithText(label).assertIsFocused() }.isSuccess
         }
@@ -141,7 +149,9 @@ class PreviewVodPlayerTest {
                     val value = controller.state.value
                     "ready=${value.ready} seekable=${value.seekable} player=${value.player != null} closed=${closed.get()} error=${value.error}"
                 }
-                throw AssertionError("Back after seek: $detail", failure)
+                val focus = shell("dumpsys window windows").lineSequence()
+                    .filter { "mCurrentFocus=" in it || "mFocusedApp=" in it }.take(4).joinToString()
+                throw AssertionError("Back after seek: $detail; window=$focus", failure)
             }
             compose.runOnIdle { assertEquals(0, closed.get()) }
             val before = compose.runOnIdle { controller.state.value.player!!.currentPosition }
