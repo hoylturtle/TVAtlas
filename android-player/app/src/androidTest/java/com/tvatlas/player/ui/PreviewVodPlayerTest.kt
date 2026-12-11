@@ -84,8 +84,16 @@ class PreviewVodPlayerTest {
         val source = instrumentation.context.assets.open("vod-fixture.mp4").use { it.readBytes() }
         val server = MockWebServer()
         server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
-            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) =
-                MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(source))
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val response = MockResponse().setHeader("Content-Type", "video/mp4").setHeader("Accept-Ranges", "bytes")
+                val range = request.getHeader("Range")?.removePrefix("bytes=")?.split("-", limit = 2)
+                val start = range?.firstOrNull()?.toIntOrNull() ?: return response.setBody(Buffer().write(source))
+                if (start !in source.indices) return response.setResponseCode(416).setHeader("Content-Range", "bytes */${source.size}")
+                val end = (range.getOrNull(1)?.toIntOrNull() ?: source.lastIndex).coerceAtMost(source.lastIndex)
+                if (end < start) return response.setResponseCode(416).setHeader("Content-Range", "bytes */${source.size}")
+                return response.setResponseCode(206).setHeader("Content-Range", "bytes $start-$end/${source.size}")
+                    .setBody(Buffer().write(source, start, end - start + 1))
+            }
         }
         server.start()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -111,14 +119,30 @@ class PreviewVodPlayerTest {
             val item = VodItem.direct(server.url("/back.mp4").toString(), "播放控制测试")
             compose.runOnIdle { controller.open(item) }
             compose.waitUntil(20000) { controller.state.value.ready }
-            compose.runOnIdle {
-                controller.pause()
-                controller.seekBy(30_000)
+            compose.runOnIdle { controller.pause() }
+            val readyForRemoteSeek = {
+                compose.runOnIdle {
+                    val state = controller.state.value
+                    val player = state.player
+                    state.error == null && state.ready && state.seekable && player != null && !player.playWhenReady &&
+                        player.currentPosition in 28_000L..32_000L
+                }
             }
+            compose.runOnIdle { controller.seekBy(30_000) }
+            compose.waitUntil(15000, readyForRemoteSeek)
+            compose.onNodeWithText("关闭点播").assertIsDisplayed()
             compose.waitForIdle()
             instrumentation.waitForIdleSync()
             key(KeyEvent.KEYCODE_BACK)
-            compose.waitUntilDoesNotExist(hasText("关闭点播"), timeoutMillis = 4000)
+            try {
+                compose.waitUntilDoesNotExist(hasText("关闭点播"), timeoutMillis = 4000)
+            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                val detail = compose.runOnIdle {
+                    val value = controller.state.value
+                    "ready=${value.ready} seekable=${value.seekable} player=${value.player != null} closed=${closed.get()} error=${value.error}"
+                }
+                throw AssertionError("Back after seek: $detail", failure)
+            }
             compose.runOnIdle { assertEquals(0, closed.get()) }
             val before = compose.runOnIdle { controller.state.value.player!!.currentPosition }
             key(KeyEvent.KEYCODE_DPAD_LEFT)

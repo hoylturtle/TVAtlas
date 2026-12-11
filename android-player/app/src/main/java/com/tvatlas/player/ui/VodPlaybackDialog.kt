@@ -35,6 +35,9 @@ private enum class VodModal { TRACKS, REPORT_AD, CLEAR_AD }
     preparing: Boolean = false, autoNext: Boolean = true, onAutoNext: (Boolean) -> Unit = {}, onNext: () -> Unit = {}) {
     val tv = atlasTv()
     var controlsVisible by remember { mutableStateOf(true) }
+    // Media3 may automatically re-show controls when play/seek state changes.
+    // A TV user who explicitly hid them should stay in the unobstructed player.
+    var hiddenByRemote by remember { mutableStateOf(false) }
     var seekMessage by remember { mutableStateOf<String?>(null) }
     var seekRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(seekRequest) { kotlinx.coroutines.delay(1500); seekMessage = null }
@@ -63,6 +66,7 @@ private enum class VodModal { TRACKS, REPORT_AD, CLEAR_AD }
             modal != null -> dismissModal()
             active != null && (controlsVisible || active.isControllerFullyVisible) -> {
                 restoreLauncher = null
+                hiddenByRemote = true
                 active.controllerAutoShow = false
                 active.requestFocus()
                 active.hideController()
@@ -81,6 +85,8 @@ private enum class VodModal { TRACKS, REPORT_AD, CLEAR_AD }
             val original = window?.callback
             val callback = original?.let { VodPlaybackWindowCallback(it, { playerView[0] },
                 onRemoteBack = if (tv) ({ latestBack() }) else null) { event, handled ->
+                if (tv && handled && event.keyCode in setOf(19, 20, 23, 66, 82, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    && playerView[0]?.isControllerFullyVisible == true) hiddenByRemote = false
                 if (event.keyCode in setOf(4, 19, 20, 21, 22, 23, 66, 82, 85, 89, 90)) {
                     (view.context.applicationContext as? com.tvatlas.player.AtlasApplication)?.debugLog
                         ?.event("INFO", "INPUT_VOD", "keyCode=${event.keyCode} handled=$handled controls=${playerView[0]?.isControllerFullyVisible}")
@@ -119,8 +125,8 @@ private enum class VodModal { TRACKS, REPORT_AD, CLEAR_AD }
                     update = { it.player = player; it.keepScreenOn = state.playing },
                     onRelease = { if (playerView[0] === it) playerView[0] = null; it.player = null; it.keepScreenOn = false })
             }
-            val showActions = controlsVisible || !tv || state.player == null
-            if (controlsVisible || preparing || state.player == null || state.error != null || state.resumeWarning != null || state.feedback != null) Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = .65f)).padding(horizontal = 8.dp)) {
+            val showActions = (!hiddenByRemote && controlsVisible) || !tv || state.player == null
+            if ((!hiddenByRemote && controlsVisible) || preparing || state.player == null || state.error != null || state.resumeWarning != null || state.feedback != null) Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = .65f)).padding(horizontal = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(8.dp)) {
                         Text(state.item?.title.orEmpty(), color = Color.White, maxLines = 1)
