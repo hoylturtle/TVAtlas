@@ -1,6 +1,11 @@
 package com.tvatlas.player.ui
 
 import android.content.Context
+import android.view.KeyEvent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.tvatlas.core.vod.*
@@ -70,6 +75,81 @@ class PreviewVodPlayerTest {
             compose.runOnIdle {
                 if (created) { dialog.dismiss(); view.player = null; player.release() }
             }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun tvBackClosesPlaybackLayersInOrderAndRestoresTheInvokingButton() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val source = instrumentation.context.assets.open("vod-fixture.mp4").use { it.readBytes() }
+        val server = MockWebServer()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) =
+                MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(source))
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val closed = java.util.concurrent.atomic.AtomicInteger()
+        val storage = object : VodProgressStorage {
+            override fun load(key: String): VodBookmark? = null
+            override fun save(key: String, bookmark: VodBookmark) {}
+        }
+        lateinit var controller: VodPlaybackController
+        fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+        fun focus(label: String) = compose.waitUntil(4000) {
+            runCatching { compose.onNodeWithText(label).assertIsFocused() }.isSuccess
+        }
+        try {
+            instrumentation.runOnMainSync {
+                controller = VodPlaybackController(compose.activity, scope, OkHttpClient(), { storage }, { true },
+                    onClosed = { closed.incrementAndGet() })
+            }
+            compose.setContent { AtlasTheme { CompositionLocalProvider(LocalTvMode provides true) {
+                val state by controller.state.collectAsState()
+                if (state.item != null) VodPlaybackDialog(state, controller, {}, {})
+            } } }
+            val item = VodItem.direct(server.url("/back.mp4").toString(), "播放控制测试")
+            compose.runOnIdle { controller.open(item) }
+            compose.waitUntil(20000) { controller.state.value.ready }
+            compose.runOnIdle {
+                controller.pause()
+                controller.seekBy(30_000)
+            }
+            key(KeyEvent.KEYCODE_BACK)
+            compose.waitUntilDoesNotExist(hasText("关闭点播"), timeoutMillis = 4000)
+            compose.runOnIdle { assertEquals(0, closed.get()) }
+            val before = compose.runOnIdle { controller.state.value.player!!.currentPosition }
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            compose.runOnIdle { assertTrue(controller.state.value.player!!.currentPosition <= before - 9000) }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            compose.runOnIdle { assertTrue(controller.state.value.player!!.currentPosition >= before - 1000) }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            compose.onNodeWithText("关闭点播").assertExists()
+            compose.runOnIdle { assertFalse(controller.state.value.player!!.playWhenReady) }
+            val report = "有广告，换线路"
+            compose.onNodeWithText(report).performClick()
+            compose.waitUntilAtLeastOneExists(hasText("标记广告并换线路？"), timeoutMillis = 4000)
+            focus("取消")
+            key(KeyEvent.KEYCODE_BACK)
+            focus(report)
+            compose.onNodeWithText("标记广告并换线路？").assertDoesNotExist()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            focus("取消")
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            focus(report)
+            val tracks = "音轨／字幕"
+            compose.onNodeWithText(tracks).performClick()
+            focus("关闭")
+            key(KeyEvent.KEYCODE_BACK)
+            focus(tracks)
+            key(KeyEvent.KEYCODE_BACK)
+            compose.waitUntilDoesNotExist(hasText("关闭点播"), timeoutMillis = 4000)
+            compose.runOnIdle { assertEquals(0, closed.get()) }
+            key(KeyEvent.KEYCODE_BACK)
+            compose.runOnIdle { assertEquals(1, closed.get()); assertNull(controller.state.value.item) }
+        } finally {
+            compose.runOnIdle { if (controller.state.value.item != null) controller.close(); scope.cancel() }
+            server.shutdown()
         }
     }
 

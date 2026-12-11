@@ -36,6 +36,7 @@ internal class VodPlayerView(context: Context, private val seek: (Long) -> Unit)
             return true
         }
         if (!isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN && event.keyCode in revealKeys) {
+            controllerAutoShow = true
             showController()
             findViewById<android.view.View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
             heldSeekKey = event.keyCode

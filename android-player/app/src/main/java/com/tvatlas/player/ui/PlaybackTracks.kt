@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.media3.common.*
@@ -20,7 +22,8 @@ import androidx.media3.exoplayer.ExoPlayer
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable internal fun PlaybackTrackDialog(player: ExoPlayer, onlyType: Int? = null,
-    onTextEnabledChanged: ((Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
+    onTextEnabledChanged: ((Boolean) -> Unit)? = null, focusClose: Boolean = false, onDismiss: () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     var parameters by remember(player) { mutableStateOf(player.trackSelectionParameters) }
     DisposableEffect(player) {
@@ -75,5 +78,8 @@ import androidx.media3.exoplayer.ExoPlayer
                 Text("关闭后会记住开关偏好。若字幕已嵌入视频画面，则无法在播放器中关闭。", style = MaterialTheme.typography.bodySmall)
             }
         }
-    }, confirmButton = { TvTextButton(onClick = onDismiss) { Text("关闭") } })
+    }, confirmButton = {
+        TvTextButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocus)) { Text("关闭") }
+        RequestTvActionFocus(closeFocus, focusClose)
+    })
 }
