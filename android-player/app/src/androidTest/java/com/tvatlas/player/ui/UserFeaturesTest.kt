@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -28,12 +29,12 @@ class UserFeaturesTest {
         compose.setContent { MaterialTheme(colorScheme = colors) {
             ChannelList(library, PlaybackStatus(), false, Modifier.size(360.dp, 640.dp), {}, {}, {}, setOf("Alpha"))
         } }
-        compose.onNodeWithText("收藏", substring = false).performClick()
+        compose.onNodeWithText("收藏", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("1 个频道 / 共 2 个").assertIsDisplayed()
         compose.onNodeWithText("Alpha").assertIsDisplayed()
-        compose.onNodeWithText("⌄  香港").performClick()
+        compose.onNodeWithText("⌄  香港").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Alpha").assertDoesNotExist()
-        compose.onNodeWithText("›  香港").performClick()
+        compose.onNodeWithText("›  香港").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Alpha").assertIsDisplayed()
     }
     @Test fun favoriteAndRecentFiltersPreserveChannelSelection() {

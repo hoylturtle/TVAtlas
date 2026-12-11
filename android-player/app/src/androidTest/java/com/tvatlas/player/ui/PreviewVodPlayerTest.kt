@@ -115,6 +115,8 @@ class PreviewVodPlayerTest {
                 controller.pause()
                 controller.seekBy(30_000)
             }
+            compose.waitForIdle()
+            instrumentation.waitForIdleSync()
             key(KeyEvent.KEYCODE_BACK)
             compose.waitUntilDoesNotExist(hasText("关闭点播"), timeoutMillis = 4000)
             compose.runOnIdle { assertEquals(0, closed.get()) }

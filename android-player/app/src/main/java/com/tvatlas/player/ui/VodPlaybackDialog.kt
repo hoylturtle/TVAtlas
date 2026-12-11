@@ -71,14 +71,16 @@ private enum class VodModal { TRACKS, REPORT_AD, CLEAR_AD }
             else -> controller.close()
         }
     }
-    Dialog(onDismissRequest = ::backOrClose,
+    val latestBack by rememberUpdatedState(::backOrClose)
+    Dialog(onDismissRequest = { latestBack() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
-        DisposableEffect(view) {
+        DisposableEffect(view, tv) {
             val window = (view.parent as? DialogWindowProvider)?.window
             val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
             val original = window?.callback
-            val callback = original?.let { VodPlaybackWindowCallback(it, { playerView[0] }) { event, handled ->
+            val callback = original?.let { VodPlaybackWindowCallback(it, { playerView[0] },
+                onRemoteBack = if (tv) ({ latestBack() }) else null) { event, handled ->
                 if (event.keyCode in setOf(4, 19, 20, 21, 22, 23, 66, 82, 85, 89, 90)) {
                     (view.context.applicationContext as? com.tvatlas.player.AtlasApplication)?.debugLog
                         ?.event("INFO", "INPUT_VOD", "keyCode=${event.keyCode} handled=$handled controls=${playerView[0]?.isControllerFullyVisible}")

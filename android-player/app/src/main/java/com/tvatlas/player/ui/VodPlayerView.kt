@@ -53,9 +53,26 @@ internal class VodPlayerView(context: Context, private val seek: (Long) -> Unit)
 internal class VodPlaybackWindowCallback(
     private val original: android.view.Window.Callback,
     private val playerView: () -> VodPlayerView?,
+    private val onRemoteBack: (() -> Unit)? = null,
     private val record: (KeyEvent, Boolean) -> Unit = { _, _ -> }
 ) : android.view.Window.Callback by original {
+    private var remoteBackDown = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (onRemoteBack != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                    remoteBackDown = true
+                    record(event, true)
+                }
+                KeyEvent.ACTION_UP -> {
+                    val invoke = remoteBackDown && !event.isCanceled
+                    remoteBackDown = false
+                    if (invoke) onRemoteBack.invoke()
+                }
+            }
+            return true
+        }
         val handled = playerView()?.handlePlaybackKey(event) == true || original.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) record(event, handled)
         return handled
