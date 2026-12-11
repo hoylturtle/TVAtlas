@@ -101,7 +101,9 @@ internal val LocalLiveGuideOpen = staticCompositionLocalOf<((Boolean) -> Unit)?>
 }
 
 /** A left-edge modal drawer, never a narrow dialog centered over the channel list. */
-@Composable internal fun LiveNavigationDrawer(onDismiss: () -> Unit, onExit: (() -> Unit)? = null, focusReturn: Boolean = true, returnLabel: String = "返回直播", navigation: @Composable (() -> Unit) -> Unit) {
+@Composable internal fun LiveNavigationDrawer(onDismiss: () -> Unit, onExit: (() -> Unit)? = null,
+    focusReturn: Boolean = true, returnLabel: String = "返回直播", restoreExitFocus: Boolean = false,
+    onExitFocusRestored: () -> Unit = {}, navigation: @Composable (() -> Unit) -> Unit) {
     val returnFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
@@ -119,7 +121,8 @@ internal val LocalLiveGuideOpen = staticCompositionLocalOf<((Boolean) -> Unit)?>
                         .then(Modifier.focusRequester(returnFocus))) { Text(returnLabel) }
                     LaunchedEffect(focusReturn) { if (focusReturn) { withFrameNanos { }; returnFocus.requestFocus() } }
                     Box(Modifier.weight(1f).fillMaxWidth()) { navigation(onDismiss) }
-                    if (onExit != null) TvTextButton(onClick = onExit, modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text("退出应用") }
+                    if (onExit != null) ExitMenuAction(onExit, Modifier.fillMaxWidth().padding(12.dp),
+                        restoreFocus = restoreExitFocus, onRestored = onExitFocusRestored)
                 }
             }
         }

@@ -252,32 +252,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openUnifiedChoice(choice: com.tvatlas.core.vod.VodEpisodeChoice, identity: String, title: String) {
         cancelVodSelection(); val token = vodChoiceGeneration
         val series = latestSeries?.takeIf { identity == it.id + ":" + VodEpisodeChoices.identity(choice.name) }
+        val episodeSources = unifiedEpisodeSources
         cloudNetworkAction {
             if (token != vodChoiceGeneration) return@cloudNetworkAction
             vodChoiceJob = viewModelScope.launch {
                 _vodSelecting.value = true
                 try {
                     autoRefreshJob?.cancelAndJoin()
-                    val prepared = choice.candidates.mapNotNull { unifiedEpisodeSources[it.url] }.distinct().associateWith { source ->
-                        prepareVodClient(vodSourceRoutes.get(source))
+                    val prepared = com.tvatlas.player.vod.prepareVodRoutes(choice.candidates, episodeSources,
+                        prepare = { source -> prepareVodClient(vodSourceRoutes.get(source)) },
+                        onUnavailable = { error ->
+                            debugLog.event("WARN", "VOD_UNIFIED_ROUTE", "candidate source skipped: ${error.javaClass.simpleName}")
+                        }).associateBy { it.episode.url }
+                    if (prepared.isEmpty()) {
+                        _message.value = "当前播放线路的网络不可用，请在频道源中检查设置后重试"
+                        vodActive?.notice("没有可用的已配置线路，未改用其他网络。")
+                        return@launch
                     }
-                    val fallback = prepared.values.firstOrNull() ?: throw IllegalArgumentException("请重新打开影片获取播放信息")
-                    val mediaClients = prepared.mapValues { (_, value) -> com.tvatlas.player.vod.vodMediaClient(value.first, { canLoadChannelArtwork() }, debugLog) }
-                    val ordered = com.tvatlas.player.vod.VodLineSelector(fallback.first, cache = vodQuality,
-                        context = { episode -> qualityContext(prepared[unifiedEpisodeSources[episode.url]]?.second ?: fallback.second) }) { episode ->
-                        mediaClients[unifiedEpisodeSources[episode.url]] ?: fallback.first
-                    }.order(choice.candidates)
-                    val items = ordered.map { com.tvatlas.core.vod.VodItem.episode(it.url, title.take(80), identity,
-                        unifiedEpisodeSources[it.url]?.let { source -> "$source:${it.line}" }) }
+                    val mediaClients = prepared.mapValues { (_, candidate) ->
+                        com.tvatlas.player.vod.vodMediaClient(candidate.route.first, { canLoadChannelArtwork() }, debugLog)
+                    }
+                    val ordered = com.tvatlas.player.vod.VodLineSelector(mediaClients.values.first(), cache = vodQuality,
+                        context = { episode -> qualityContext(prepared.getValue(episode.url).route.second) },
+                        clients = { episode -> mediaClients.getValue(episode.url) }).order(prepared.values.map { it.episode })
+                    val items = ordered.map { episode ->
+                        val source = prepared.getValue(episode.url).source
+                        com.tvatlas.core.vod.VodItem.episode(episode.url, title.take(80), identity, "$source:${episode.line}")
+                    }
                     if (items.isEmpty()) throw IllegalArgumentException("暂无可用地址")
-                    val clients = items.associate { it.url to (prepared[unifiedEpisodeSources[it.url]]?.first ?: fallback.first) }
-                    val labels = items.associate { it.url to (prepared[unifiedEpisodeSources[it.url]]?.second ?: fallback.second) }
+                    val clients = items.associate { it.url to prepared.getValue(it.url).route.first }
+                    val labels = items.associate { it.url to prepared.getValue(it.url).route.second }
                     ensureActive()
                     if (!appForeground || token != vodChoiceGeneration) return@launch
                     playbackSeries = series; playbackEpisode = choice.name
                     _nextVodEpisode.value = series?.let { VodEpisodeChoices.next(VodEpisodeChoices.of(it.movie), choice.name)?.name }
                     stopPlayback(false)
-                    vod.open(items.first(), fallback.first, fallback.second, items.drop(1),
+                    val first = items.first()
+                    vod.open(first, clients.getValue(first.url), labels.getValue(first.url), items.drop(1),
                         alternativeClients = clients, alternativeLabels = labels)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {

@@ -137,7 +137,9 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
         LaunchedEffect(tab) { model.setLivePageActive(tab == 0) }
         var channelSearchRequest by remember { mutableIntStateOf(0) }
         var cloudImportRequest by remember { mutableIntStateOf(0) }
-        var exitPrompt by remember { mutableStateOf(false) }
+        var exitOrigin by remember { mutableStateOf<ExitOrigin?>(null) }
+        var restoreExitAction by remember { mutableStateOf<ExitOrigin?>(null) }
+        val exitPrompt = exitOrigin != null
         var liveMenuOpen by remember { mutableStateOf(false) }
         var pageMenuOpen by remember { mutableStateOf(false) }
         var apkUploadOpen by remember { mutableStateOf(false) }
@@ -171,8 +173,8 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
                 LiveBackAction.CONFIRM_EXIT -> tab = 5
             }
         }
-        BackHandler(tab == 5 && !liveMenuOpen && !exitPrompt) { exitPrompt = true }
-        BackHandler(tab != 0 && tab != 5 && !liveMenuOpen) { tab = 5 }
+        BackHandler(tab == 5 && !liveMenuOpen && !pageMenuOpen && !exitPrompt) { exitOrigin = ExitOrigin.HOME }
+        BackHandler(tab != 0 && tab != 5 && !liveMenuOpen && !pageMenuOpen && !exitPrompt) { tab = 5 }
         PlaybackOrientation(immersive || options.alwaysLandscape, tv && !options.alwaysLandscape)
         PlaybackSystemBars(immersive || tv || (theater && activePlayback))
         Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxSize().atlasBackdrop().then(if (immersive) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)),
@@ -314,7 +316,13 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
             model.debugLog.event("INFO", "NAVIGATION", "page=$tab fullscreen=$immersive mainMenu=$liveMenuOpen")
         }
         if (liveMenuOpen) LiveNavigationDrawer(onDismiss = { liveMenuOpen = false },
-            onExit = { liveMenuOpen = false; exitPrompt = true }, focusReturn = false,
+            onExit = {
+                if (!tv) liveMenuOpen = false
+                restoreExitAction = null
+                exitOrigin = ExitOrigin.LIVE_MENU
+            }, focusReturn = false,
+            restoreExitFocus = restoreExitAction == ExitOrigin.LIVE_MENU,
+            onExitFocusRestored = { restoreExitAction = null },
             returnLabel = if (tab == 0) "返回直播" else "返回当前页面") { dismiss ->
             TvNavigation(tab, { dismiss(); tab = it; channelPanelOpen = true; fullscreen = false }, Modifier.fillMaxSize(), requestSelectedFocus = true)
         }
@@ -325,10 +333,18 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
                 if (tab == 4) TvTextButton(onClick = { pageMenuOpen = false; tab = 1 }) { Text("管理来源") }
                 if (tab == 3) TvTextButton(onClick = { pageMenuOpen = false; logsOpen = true }) { Text("调试日志") }
                 TvTextButton(onClick = { pageMenuOpen = false; tab = 0 }) { Text("返回直播") }
-                TvTextButton(onClick = { pageMenuOpen = false; exitPrompt = true }) { Text("退出应用") }
+                ExitMenuAction(onClick = {
+                    if (!tv) pageMenuOpen = false
+                    restoreExitAction = null
+                    exitOrigin = ExitOrigin.PAGE_MENU
+                }, restoreFocus = restoreExitAction == ExitOrigin.PAGE_MENU,
+                    onRestored = { restoreExitAction = null })
             }
         }, confirmButton = { TvTextButton(onClick = { pageMenuOpen = false }) { Text("关闭") } })
-        if (exitPrompt) ExitConfirmation({ exitPrompt = false }) { model.stopPlayback(); (context as? android.app.Activity)?.finish() }
+        if (exitPrompt) ExitConfirmation(onCancel = {
+            restoreExitAction = exitOrigin?.takeIf { tv && it != ExitOrigin.HOME }
+            exitOrigin = null
+        }) { model.stopPlayback(); (context as? android.app.Activity)?.finish() }
         run {
             val vod by model.vod.state.collectAsStateWithLifecycle()
             val nextEpisode by model.nextVodEpisode.collectAsStateWithLifecycle()
