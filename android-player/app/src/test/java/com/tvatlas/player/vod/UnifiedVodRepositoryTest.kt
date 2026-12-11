@@ -251,4 +251,78 @@ class UnifiedVodRepositoryTest {
         } finally { repository.setVisible(false); directory.deleteRecursively() }
     }
 
+    @Test fun selectedSourceKeepsCacheDetailsAndRemovalSeparateFromAggregate() = runBlocking {
+        MockWebServer().use { server ->
+            val dir = Files.createTempDirectory("selected-vod-source").toFile()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val source = request.requestUrl!!.encodedPath.trim('/')
+                    return MockResponse().setBody("""{"page":1,"pagecount":1,"list":[{"vod_id":"$source","vod_name":"来源 $source 影片","type_name":"动作片","vod_play_from":"线路","vod_play_url":"正片${'$'}https://fixture.test/$source.mp4"}]}""")
+                }
+            }
+            val a = server.url("/a").toString()
+            val b = server.url("/b").toString()
+            try {
+                val repo = UnifiedVodRepository(listOf(a, b), dir, this) { VodCatalogClient(OkHttpClient()) }
+                repo.browse(VodFilter(), "")
+                withTimeout(5000) { repo.state.first { !it.loading && it.items.size == 2 } }
+                assertEquals(2, server.requestCount)
+                repo.browse(VodFilter(), "", cacheOnly = true, source = b)
+                val scoped = withTimeout(5000) { repo.state.first { !it.loading && it.source == b } }
+                assertTrue(scoped.showingCache)
+                assertEquals(b, scoped.items.single().offers.single().source)
+                assertEquals(2, server.requestCount)
+                val fresh = repo.details(scoped.items.single(), b)
+                assertEquals(b, fresh.offers.single().source)
+                assertEquals("https://fixture.test/b.mp4", fresh.movie.episodes.single().url)
+                assertEquals(3, server.requestCount)
+                repo.updateSources(listOf(a))
+                val unavailable = withTimeout(5000) { repo.state.first { !it.loading && it.source == b && it.items.isEmpty() } }
+                assertTrue(unavailable.notice!!.contains("已移除"))
+                assertEquals(3, server.requestCount)
+            } finally { dir.deleteRecursively() }
+        }
+    }
+
+    @Test fun deadlineKeepsPartialResultsAndResumesUntouchedSourcesBeforeNextPages() = runBlocking {
+        MockWebServer().use { server ->
+            val dir = Files.createTempDirectory("bounded-vod-browse").toFile()
+            val requests = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String?>>()
+            val slowVisits = java.util.concurrent.atomic.AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val url = request.requestUrl!!
+                    val source = url.encodedPath.trim('/')
+                    val page = url.queryParameter("pg") ?: "1"
+                    requests += source to page
+                    val pages = if (source == "fast") 2 else 1
+                    val id = "$source-$page"
+                    val response = MockResponse().setBody("""{"page":$page,"pagecount":$pages,"list":[{"vod_id":"$id","vod_name":"$id","type_name":"动作片"}]}""")
+                    if (source == "slow" && slowVisits.incrementAndGet() == 1)
+                        response.setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS)
+                    return response
+                }
+            }
+            val sources = listOf("fast", "slow", "deferred").map { server.url("/$it").toString() }
+            val health = VodSourceHealth(dir.resolve("health.json"), this)
+            try {
+                val repo = UnifiedVodRepository(sources, dir.resolve("catalog"), this, health = health,
+                    healthContext = { "fixture" }, parallelism = 1, browseBudgetMs = 1300) { VodCatalogClient(OkHttpClient()) }
+                repo.browse(VodFilter(), "")
+                val initial = withTimeout(3300) { repo.state.first { !it.loading } }
+                assertEquals(listOf("fast-1"), initial.items.map { it.movie.name })
+                assertEquals(2, initial.deferred)
+                assertEquals(0, initial.failed)
+                assertTrue(initial.canLoadMore)
+                assertNull(health.get(sources[1], "fixture"))
+                assertEquals(listOf("fast" to "1", "slow" to "1"), requests.toList())
+                repo.browse(VodFilter(), "", more = true)
+                val settled = withTimeout(5000) { repo.state.first { !it.loading } }
+                assertEquals(setOf("fast-1","slow-1","deferred-1","fast-2"), settled.items.map { it.movie.name }.toSet())
+                assertEquals(listOf("slow" to "1","deferred" to "1","fast" to "2"), requests.toList().drop(2))
+                assertFalse(settled.canLoadMore)
+            } finally { dir.deleteRecursively() }
+        }
+    }
+
 }

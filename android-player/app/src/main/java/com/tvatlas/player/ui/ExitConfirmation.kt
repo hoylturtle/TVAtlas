@@ -53,7 +53,7 @@ internal enum class ExitOrigin { HOME, LIVE_MENU, PAGE_MENU }
                         up = FocusRequester.Cancel; down = FocusRequester.Cancel
                     }.focusRequester(exit))
             }
-            RequestExitFocus(cancel, true)
+            RequestTvActionFocus(cancel, true)
         })
 }
 
@@ -92,7 +92,7 @@ private class DecisionPress {
         }) { Text(label) }
 }
 
-@Composable private fun RequestExitFocus(requester: FocusRequester, request: Boolean, onDone: () -> Unit = {}) {
+@Composable internal fun RequestTvActionFocus(requester: FocusRequester, request: Boolean, onDone: () -> Unit = {}) {
     val window = LocalWindowInfo.current
     LaunchedEffect(window, request) {
         if (!request) return@LaunchedEffect
@@ -109,5 +109,5 @@ private class DecisionPress {
 ) {
     val focus = remember { FocusRequester() }
     TvTextButton(onClick = onClick, modifier = modifier.focusRequester(focus).testTag("menu-exit-action")) { Text("退出应用") }
-    RequestExitFocus(focus, restoreFocus, onRestored)
+    RequestTvActionFocus(focus, restoreFocus, onRestored)
 }

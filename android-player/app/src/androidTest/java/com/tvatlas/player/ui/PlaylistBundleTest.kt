@@ -27,7 +27,10 @@ class PlaylistBundleTest {
         val library = Library(DefaultPlaylists.entries + custom, emptyList(), emptyList(), RuleConfig())
         var allRefreshed = false
         var customRefreshed = false
-        compose.setContent { MaterialTheme { PlaylistPage(library, false, {}, { customRefreshed = it.id == custom.id }, { allRefreshed = true }) } }
+        // This regression checks the single-pane touch layout even when the host is TV.
+        compose.setContent { MaterialTheme { CompositionLocalProvider(LocalTvMode provides false) {
+            PlaylistPage(library, false, {}, { customRefreshed = it.id == custom.id }, { allRefreshed = true })
+        } } }
         compose.onAllNodesWithText("TVAtlas 默认频道").assertCountEquals(1)
         compose.onNodeWithText("TVB Plus 官方（实验）").assertDoesNotExist()
         compose.onNodeWithText("ViuTV 官方（实验）").assertDoesNotExist()
@@ -41,4 +44,22 @@ class PlaylistBundleTest {
         compose.onNodeWithText("刷新", substring = false).performScrollTo().performClick()
         compose.runOnIdle { assertTrue(customRefreshed) }
     }
+    @Test fun sourceLibraryActionPassesOnlyTheSelectedProvider() {
+        val library = Library(emptyList(), emptyList(), emptyList(), RuleConfig())
+        val a = "https://fixture.test/a"
+        val b = "https://fixture.test/b"
+        var selected: String? = null
+        compose.setContent { AtlasTheme { CompositionLocalProvider(LocalTvMode provides true) {
+            PlaylistPage(library, false, {}, {}, {}, vodSources = listOf("来源甲" to a, "来源乙" to b),
+                onBrowseVod = { selected = it })
+        } } }
+        compose.onNodeWithTag("playlist-management-list").performScrollToNode(hasContentDescription("查看来源乙的片库"))
+        val action = compose.onNodeWithContentDescription("查看来源乙的片库").assertIsDisplayed()
+        action.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        action.assertIsFocused()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        compose.runOnIdle { assertEquals(b, selected) }
+    }
+
 }

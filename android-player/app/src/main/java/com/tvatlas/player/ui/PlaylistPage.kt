@@ -14,6 +14,8 @@ import com.tvatlas.core.playlist.M3uParser
 import com.tvatlas.player.source.MyTvSuperSource
 import com.tvatlas.player.source.ViuTvSource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +57,7 @@ import com.tvatlas.player.storage.*
             AtlasActionButton(onClick = onAdd, enabled = !busy) { Text("＋ 添加频道源") }
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("playlist-management-list"), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (builtIn.isNotEmpty()) item(key = "built-in-bundle") {
                     Text("内置频道源", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp))
@@ -110,7 +112,8 @@ import com.tvatlas.player.storage.*
                                 }
                                 TvTextButton(onClick = { onRecheckVod(api) }, enabled = vodHealth[api] != "正在检查") { Text("重检") }
                                 TvTextButton(onClick = { onConfigureVod(api) }) { Text("网络") }
-                                TvTextButton(onClick = { onBrowseVod(api) }) { Text("片库") }
+                                TvTextButton(onClick = { onBrowseVod(api) },
+                                    modifier = Modifier.semantics { contentDescription = "查看${name}的片库" }) { Text("片库") }
                             }
                         }
                     }

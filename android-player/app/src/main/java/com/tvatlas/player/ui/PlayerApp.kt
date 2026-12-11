@@ -95,6 +95,7 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
     CompositionLocalProvider(LocalTvMode provides options.displayMode.television(systemTelevision)) {
     AtlasTheme {
         val pageMemory = rememberSaveableStateHolder()
+        val vodPageMemory = rememberSaveableStateHolder()
         val channelMemory = rememberSaveableStateHolder()
         val library by model.library.collectAsStateWithLifecycle()
         val startup by model.startup.collectAsStateWithLifecycle()
@@ -128,6 +129,9 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
         val wide = tv || (windowWidth >= 600.dp && config.orientation == Configuration.ORIENTATION_LANDSCAPE)
         val landscape = !tv && windowWidth < 840.dp && config.orientation == Configuration.ORIENTATION_LANDSCAPE
         var mediaRequestedCatalog by rememberSaveable { mutableStateOf<Boolean?>(null) }
+        var mediaSourceApi by rememberSaveable { mutableStateOf<String?>(null) }
+        var mediaSourceLabel by rememberSaveable { mutableStateOf<String?>(null) }
+        fun clearMediaSource() { mediaSourceApi = null; mediaSourceLabel = null }
         var mediaRequestId by rememberSaveable { mutableIntStateOf(0) }
         var tab by rememberSaveable { mutableIntStateOf(5) }
         var homeKind by rememberSaveable { mutableStateOf<com.tvatlas.core.vod.VodKind?>(null) }
@@ -181,7 +185,7 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
             contentWindowInsets = if (immersive) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
-                if (!wide && !immersive && !theater) AtlasAppBar({ if (tab == 5) { mediaRequestedCatalog = true; mediaRequestId++; homeSearchRequest++; tab = 4 } else { tab = 0; channelSearchRequest++ } }, { tab = 3 }, busy)
+                if (!wide && !immersive && !theater) AtlasAppBar({ if (tab == 5) { clearMediaSource(); mediaRequestedCatalog = true; mediaRequestId++; homeSearchRequest++; tab = 4 } else { tab = 0; channelSearchRequest++ } }, { tab = 3 }, busy)
             }, bottomBar = {
                 if (!wide && !immersive && !theater) AtlasBottomNavigation(tab) { tab = it }
             }) { padding ->
@@ -193,15 +197,18 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
                     true
                 } else false
             }) {
-                MainNavigationRail(wide, immersive, activePlayback, tab, { tab = it; channelPanelOpen = true })
+                MainNavigationRail(wide, immersive, activePlayback, tab, {
+                    if (it == 4 && mediaSourceApi != null) { clearMediaSource(); mediaRequestedCatalog = true; mediaRequestId++ }
+                    tab = it; channelPanelOpen = true
+                })
                 Box(Modifier.weight(1f).fillMaxHeight().then(if (tab != 0) Modifier.background(AtlasPageStyle.canvas) else Modifier)) {
                 CompositionLocalProvider(LocalTvMode provides (tv || wide)) {
                 pageMemory.SaveableStateProvider(tab) {
                 when (tab) {
                     5 -> HomePage(model,
                         onLive = { channel -> model.setHomePageActive(false); model.setLivePageActive(true); tab = 0; fullscreen = true; channelPanelOpen = false; model.play(channel) },
-                        onLibrary = { kind -> homeKind = kind; homeBrowseRequest++; mediaRequestedCatalog = true; mediaRequestId++; tab = 4 },
-                        onSearch = { mediaRequestedCatalog = true; mediaRequestId++; homeSearchRequest++; tab = 4 })
+                        onLibrary = { kind -> clearMediaSource(); homeKind = kind; homeBrowseRequest++; mediaRequestedCatalog = true; mediaRequestId++; tab = 4 },
+                        onSearch = { clearMediaSource(); mediaRequestedCatalog = true; mediaRequestId++; homeSearchRequest++; tab = 4 })
                     0 -> {
                         val video: @Composable (Modifier) -> Unit = { modifier ->
                             VideoPane(model, status, library, modifier, diagnostics, tv, tv && !channelPanelOpen, true, immersive || wide || tv, !tv && !wide && !immersive,
@@ -255,7 +262,15 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
                                 consumedMediaRequest = mediaRequestId
                             }
                         }
-                        if (catalogOpen) UnifiedVodPage(model, { catalogOpen = false }, homeKind, homeBrowseRequest, homeSearchRequest) else CloudLibraryPage(cloudState, controller::importShare,
+                        if (catalogOpen) {
+                            val source = mediaSourceApi
+                            val stateKey = source?.let { "vod-source:" + stableId(it) } ?: "unified-vod"
+                            vodPageMemory.SaveableStateProvider(stateKey) {
+                                UnifiedVodPage(model, { clearMediaSource(); catalogOpen = false }, homeKind, homeBrowseRequest, homeSearchRequest,
+                                    source = source, sourceLabel = mediaSourceLabel,
+                                    onExitSource = { clearMediaSource(); tab = 1 })
+                            }
+                        } else CloudLibraryPage(cloudState, controller::importShare,
                             { share -> model.cloudNetworkAction { controller.open(share) } },
                             { file -> model.cloudNetworkAction { controller.enter(file) } }, controller::back,
                             { model.cloudNetworkAction { controller.refresh() } },
@@ -280,13 +295,17 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
                         }
                         PlaylistPage(library, busy, { addPlaylist = true }, model::refresh, model::refreshBuiltIn, playlistFeedback,
                         { editPlaylistId = it.id }, model::enablePlaylist, { deletePlaylistId = it.id }, cloudCount,
-                        { mediaRequestedCatalog = false; mediaRequestId++; tab = 4; cloudImportRequest++ },
-                        { mediaRequestedCatalog = false; mediaRequestId++; tab = 4 },
+                        { clearMediaSource(); mediaRequestedCatalog = false; mediaRequestId++; tab = 4; cloudImportRequest++ },
+                        { clearMediaSource(); mediaRequestedCatalog = false; mediaRequestId++; tab = 4 },
                         vodSources = vodFeedState.sources.map { it.name to it.api },
                         vodSubscriptionStatus = vodFeedState.message, vodSubscriptionBusy = vodFeedState.busy,
                         onSyncVod = { model.syncVodSubscriptions(manual = true) }, vodHealth = sourceLabels, onRecheckVod = model::recheckVodSource,
                         mediaSubscriptions = vodFeedState.subscriptions, onAddMedia = { addMediaSubscription = true }, onRemoveMedia = model::removeMediaSubscription,
-                        onBrowseVod = { _ -> mediaRequestedCatalog = true; mediaRequestId++; tab = 4 },
+                        onBrowseVod = { api ->
+                            mediaSourceApi = api
+                            mediaSourceLabel = vodFeedState.sources.firstOrNull { it.api == api }?.name
+                            mediaRequestedCatalog = true; mediaRequestId++; tab = 4
+                        },
                         onConfigureVod = { api -> model.selectVodSource(api); configuringVodSource = api })
                     }
                     2 -> {
@@ -324,7 +343,11 @@ internal val colors = darkColorScheme(primary = Color(0xFF8B5CF6), onPrimary = C
             restoreExitFocus = restoreExitAction == ExitOrigin.LIVE_MENU,
             onExitFocusRestored = { restoreExitAction = null },
             returnLabel = if (tab == 0) "返回直播" else "返回当前页面") { dismiss ->
-            TvNavigation(tab, { dismiss(); tab = it; channelPanelOpen = true; fullscreen = false }, Modifier.fillMaxSize(), requestSelectedFocus = true)
+            TvNavigation(tab, {
+                dismiss()
+                if (it == 4 && mediaSourceApi != null) { clearMediaSource(); mediaRequestedCatalog = true; mediaRequestId++ }
+                tab = it; channelPanelOpen = true; fullscreen = false
+            }, Modifier.fillMaxSize(), requestSelectedFocus = true)
         }
         if (pageMenuOpen) AlertDialog(onDismissRequest = { pageMenuOpen = false }, title = { Text("页面操作") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

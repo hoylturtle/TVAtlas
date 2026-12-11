@@ -15,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,9 +27,13 @@ import kotlinx.coroutines.*
 
 /** Film-first browsing: providers are kept in source management, never used as user-facing shelves. */
 @Composable internal fun UnifiedVodPage(model: com.tvatlas.player.PlayerViewModel, onFiles: () -> Unit,
-    homeKind: VodKind? = null, homeRequest: Int = 0, homeSearchRequest: Int = 0) {
+    homeKind: VodKind? = null, homeRequest: Int = 0, homeSearchRequest: Int = 0,
+    source: String? = null, sourceLabel: String? = null, onExitSource: () -> Unit = {}) {
     val repository = model.unifiedVod
-    val state by repository.state.collectAsStateWithLifecycle()
+    val observed by repository.state.collectAsStateWithLifecycle()
+    // A previous page must not flash under another source's name during navigation.
+    val state = observed.takeIf { it.source == source } ?:
+        com.tvatlas.player.vod.UnifiedVodState(loading = true, source = source)
     LaunchedEffect(Unit) { model.syncVodSubscriptions() }
     val selecting by model.vodSelecting.collectAsStateWithLifecycle()
     var kindName by rememberSaveable { mutableStateOf(VodKind.MOVIE.name) }
@@ -39,6 +45,10 @@ import kotlinx.coroutines.*
     var search by rememberSaveable { mutableStateOf("") }
     val filter = VodFilter(VodKind.valueOf(kindName).let { if (it == VodKind.OTHER) VodKind.SHORT_DRAMA else it }, genre, region, year, VodSort.valueOf(sortName)).let { it.copy(genre = UnifiedVod.genreLabel(it.kind, it.genre)) }
     var filtersOpen by remember { mutableStateOf(false) }
+    val tv = atlasTv()
+    val filterFocus = remember { FocusRequester() }
+    var restoreFilterFocus by remember { mutableStateOf(false) }
+    fun closeFilters() { filtersOpen = false; restoreFilterFocus = tv }
     var searchOpen by remember { mutableStateOf(false) }
     var searchDraft by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<UnifiedMovie?>(null) }
@@ -51,7 +61,7 @@ import kotlinx.coroutines.*
     var detailJob by remember { mutableStateOf<Job?>(null) }
     var detailGeneration by remember { mutableLongStateOf(0) }
     fun browse(more: Boolean = false, force: Boolean = false) = model.cloudNetworkAction {
-        repository.browse(filter, search, more, force)
+        repository.browse(filter, search, more, force, source = source)
         if (loader == null) scope.launch { try { loader = model.createVodArtworkLoader() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
     fun submitSearch() {
@@ -65,7 +75,7 @@ import kotlinx.coroutines.*
         model.cloudNetworkAction {
             if (token != detailGeneration) return@cloudNetworkAction
             detailJob = scope.launch {
-                try { val fresh = model.unifiedDetails(item); if (token == detailGeneration) selected = fresh }
+                try { val fresh = model.unifiedDetails(item, source); if (token == detailGeneration) selected = fresh }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) { if (token == detailGeneration) detailError = error.message ?: "读取影片失败" }
                 finally { if (token == detailGeneration) detailLoading = false }
@@ -80,16 +90,16 @@ import kotlinx.coroutines.*
     var consumedHomeRequest by rememberSaveable { mutableIntStateOf(-1) }
     var consumedHomeSearch by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(homeRequest) {
-        if (consumedHomeRequest == homeRequest) return@LaunchedEffect
+        if (source != null || consumedHomeRequest == homeRequest) return@LaunchedEffect
         consumedHomeRequest = homeRequest
         homeKind?.let { kind -> kindName = kind.name; genre = "全部"; region = "全部"; year = "全部"; query = ""; search = "" }
     }
     LaunchedEffect(homeSearchRequest) {
-        if (homeSearchRequest > 0 && consumedHomeSearch != homeSearchRequest) {
+        if (source == null && homeSearchRequest > 0 && consumedHomeSearch != homeSearchRequest) {
             consumedHomeSearch = homeSearchRequest; searchDraft = query; searchOpen = true
         }
     }
-    VodBrowseOnEntry(filter, search, scroll) {
+    VodBrowseOnEntry(filter, search, scroll, sourceKey = source) {
         backToLibrary(); returnFocusId = null; browse(force = true)
     }
     DisposableEffect(repository) {
@@ -97,6 +107,7 @@ import kotlinx.coroutines.*
         onDispose { model.setVodPageActive(false); detailJob?.cancel(); model.cancelVodSelection() }
     }
     DisposableEffect(loader) { val owned = loader; onDispose { owned?.shutdown() } }
+    BackHandler(source != null && selected == null, onExitSource)
     BackHandler(selected != null) { backToLibrary() }
     BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
         val short = maxHeight < 420.dp
@@ -113,12 +124,16 @@ import kotlinx.coroutines.*
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 VodLibraryToolbar(
-                    title = if (selected == null) "影视片库" else "影片详情",
-                    subtitle = if (selected == null) "年份优先 · 分类浏览 · 高清优先" else listOf(selected!!.movie.year, selected!!.movie.area).filter { it.isNotBlank() }.joinToString(" · "),
+                    title = if (selected != null) "影片详情" else if (source != null) {
+                        if (short && !sourceLabel.isNullOrBlank()) "来源片库 · $sourceLabel" else "来源片库"
+                    } else "影视片库",
+                    subtitle = if (selected == null) (if (source == null) "年份优先 · 分类浏览 · 高清优先" else sourceLabel ?: "当前影视来源") else listOf(selected!!.movie.year, selected!!.movie.area).filter { it.isNotBlank() }.joinToString(" · "),
                     compact = short,
-                    onBack = if (selected != null) ({ backToLibrary() }) else null,
+                    onBack = if (selected != null) ({ backToLibrary() }) else if (source != null) onExitSource else null,
+                    backLabel = if (selected == null && source != null) "返回频道源" else "返回片库",
                     onSearch = if (selected == null) ({ searchDraft = query; searchOpen = true }) else null,
-                    onFilter = if (selected == null) ({ filtersOpen = true }) else null,
+                    onFilter = if (selected == null) ({ restoreFilterFocus = false; filtersOpen = true }) else null,
+                    filterModifier = Modifier.focusRequester(filterFocus),
                     onFiles = if (!wide) onFiles else null)
                 if (!wide && selected == null) AtlasTabs(UnifiedVod.browseKinds.map { it.label }, UnifiedVod.browseKinds.indexOf(filter.kind)) { index ->
                     kindName = UnifiedVod.browseKinds[index].name; genre = "全部"; region = "全部"; year = "全部"
@@ -149,7 +164,7 @@ import kotlinx.coroutines.*
                     } else VodMovieGrid(state.items.map { it.movie }, loader, model.canLoadChannelArtwork(), Modifier.weight(1f), scroll, returnFocusId) { movie ->
                         state.items.firstOrNull { it.id == movie.id }?.let(::showDetails)
                     }
-                    VodLibraryFooter(state.items.size, state.showingCache, state.loading, state.canLoadMore,
+                    VodLibraryFooter(state.items.size, state.showingCache, state.loading, state.canLoadMore, deferred = state.deferred,
                         onRefresh = { browse(force = true) }, onMore = { browse(true) })
                 } else {
                     if (detailLoading || selecting) {
@@ -161,7 +176,7 @@ import kotlinx.coroutines.*
                         AtlasActionButton(onClick = { showDetails(current) }) { Text("重试") }
                     }
                     VodMovieDetails(current.movie, loader, model.canLoadChannelArtwork(), detailLoading || selecting, Modifier.weight(1f)) { episode ->
-                        model.openUnifiedChoice(episode, current.id + ":" + VodEpisodeChoices.identity(episode.name), current.movie.name + " · " + episode.name)
+                        model.openUnifiedChoice(episode, current.id + ":" + VodEpisodeChoices.identity(episode.name), current.movie.name + " · " + episode.name, source)
                     }
                 }
             }
@@ -177,13 +192,17 @@ import kotlinx.coroutines.*
             TvTextButton(onClick = { query = ""; search = ""; searchOpen = false }) { Text("清除搜索") }
             TvTextButton(onClick = { searchOpen = false }) { Text("取消") }
         })
-    if (filtersOpen) VodFilterDialog(filter, { filtersOpen = false }) { chosen ->
-        kindName = chosen.kind.name; genre = chosen.genre; region = chosen.region; year = chosen.year; sortName = chosen.sort.name; filtersOpen = false
+    if (filtersOpen) VodFilterDialog(filter, ::closeFilters) { chosen ->
+        kindName = chosen.kind.name; genre = chosen.genre; region = chosen.region; year = chosen.year; sortName = chosen.sort.name
+        closeFilters()
     }
+    RequestTvActionFocus(filterFocus, restoreFilterFocus) { restoreFilterFocus = false }
 }
 
 @Composable internal fun VodFilterDialog(current: VodFilter, onDismiss: () -> Unit, onApply: (VodFilter) -> Unit) {
     var draft by remember(current) { mutableStateOf(current) }
+    val cancelFocus = remember { FocusRequester() }
+    val tv = atlasTv()
     val thisYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("筛选影片") }, text = {
         Column(Modifier.fillMaxWidth().heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +214,8 @@ import kotlinx.coroutines.*
         }
     }, confirmButton = { TvButton(onClick = { onApply(draft) }) { Text("应用筛选") } }, dismissButton = {
         TvTextButton(onClick = { draft = VodFilter(kind = current.kind) }) { Text("重置") }
-        TvTextButton(onClick = onDismiss) { Text("取消") }
+        TvTextButton(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus).testTag("vod-filter-cancel")) { Text("取消") }
+        RequestTvActionFocus(cancelFocus, tv)
     })
 }
 @Composable private fun FilterOptions(title: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
@@ -209,9 +229,9 @@ import kotlinx.coroutines.*
 
 /** The empty state has no grid attached. Never await its first layout before starting a request. */
 @Composable internal fun VodBrowseOnEntry(filter: VodFilter, search: String,
-    scroll: androidx.compose.foundation.lazy.grid.LazyGridState, browse: () -> Unit) {
+    scroll: androidx.compose.foundation.lazy.grid.LazyGridState, sourceKey: String? = null, browse: () -> Unit) {
     val currentBrowse by rememberUpdatedState(browse)
-    LaunchedEffect(filter, search) {
+    LaunchedEffect(filter, search, sourceKey) {
         scroll.requestScrollToItem(0)
         currentBrowse()
     }
@@ -220,25 +240,25 @@ import kotlinx.coroutines.*
 /** Compact tools beside the page title; filtering never occupies a row of large tiles. */
 @Composable internal fun VodLibraryToolbar(title: String, subtitle: String, compact: Boolean,
     onBack: (() -> Unit)? = null, onSearch: (() -> Unit)? = null, onFilter: (() -> Unit)? = null,
-    onFiles: (() -> Unit)? = null) {
+    onFiles: (() -> Unit)? = null, filterModifier: Modifier = Modifier, backLabel: String = "返回片库") {
     Row(Modifier.fillMaxWidth().background(AtlasPageStyle.toolbar, AtlasPageStyle.corner).padding(horizontal = 8.dp)
         .testTag("vod-toolbar"), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) TvIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回片库") }
+        if (onBack != null) TvIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel) }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!compact && subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (onSearch != null) TvIconButton(onClick = onSearch, modifier = Modifier.testTag("vod-search-open")) { Icon(Icons.Default.Search, "搜索") }
-        if (onFilter != null) TvTextButton(onClick = onFilter) { Text("筛选", style = MaterialTheme.typography.labelLarge) }
+        if (onFilter != null) TvTextButton(onClick = onFilter, modifier = filterModifier.testTag("vod-filter-open")) { Text("筛选", style = MaterialTheme.typography.labelLarge) }
         if (onFiles != null) TvTextButton(onClick = onFiles) { Text("网盘", style = MaterialTheme.typography.labelLarge) }
     }
 }
 
 @Composable internal fun VodLibraryFooter(count: Int, cached: Boolean, loading: Boolean, more: Boolean,
-    onRefresh: () -> Unit, onMore: () -> Unit) {
+    onRefresh: () -> Unit, onMore: () -> Unit, deferred: Int = 0) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text((if (cached) "上次浏览 · " else "") + "已显示 $count 部", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
         TvTextButton(onClick = onRefresh, enabled = !loading) { Text("刷新", style = MaterialTheme.typography.labelLarge) }
-        TvTextButton(onClick = onMore, enabled = !loading && more) { Text("加载更多", style = MaterialTheme.typography.labelLarge) }
+        TvTextButton(onClick = onMore, enabled = !loading && more) { Text(if (deferred > 0) "继续加载" else "加载更多", style = MaterialTheme.typography.labelLarge) }
     }
 }

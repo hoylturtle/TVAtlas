@@ -243,16 +243,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private var unifiedEpisodeSources = emptyMap<String, String>()
-    suspend fun unifiedDetails(movie: com.tvatlas.core.vod.UnifiedMovie): com.tvatlas.core.vod.UnifiedMovie {
-        val result = unifiedVod.details(movie)
+    private var latestSeriesSource: String? = null
+    private var playbackSeriesSource: String? = null
+    suspend fun unifiedDetails(movie: com.tvatlas.core.vod.UnifiedMovie, source: String? = null): com.tvatlas.core.vod.UnifiedMovie {
+        val result = unifiedVod.details(movie, source)
         latestSeries = result
+        latestSeriesSource = source
         unifiedEpisodeSources = result.offers.flatMap { offer -> offer.movie.episodes.map { it.url to offer.source } }.asReversed().toMap()
         return result
     }
-    fun openUnifiedChoice(choice: com.tvatlas.core.vod.VodEpisodeChoice, identity: String, title: String) {
+    fun openUnifiedChoice(choice: com.tvatlas.core.vod.VodEpisodeChoice, identity: String, title: String, source: String? = null) {
         cancelVodSelection(); val token = vodChoiceGeneration
-        val series = latestSeries?.takeIf { identity == it.id + ":" + VodEpisodeChoices.identity(choice.name) }
-        val episodeSources = unifiedEpisodeSources
+        val series = latestSeries?.takeIf {
+            identity == it.id + ":" + VodEpisodeChoices.identity(choice.name) && latestSeriesSource == source
+        }
+        val seriesSource = if (series != null) source else null
+        val episodeSources = if (source == null) unifiedEpisodeSources else unifiedEpisodeSources.filterValues { it == source }
         cloudNetworkAction {
             if (token != vodChoiceGeneration) return@cloudNetworkAction
             vodChoiceJob = viewModelScope.launch {
@@ -284,7 +290,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val labels = items.associate { it.url to prepared.getValue(it.url).route.second }
                     ensureActive()
                     if (!appForeground || token != vodChoiceGeneration) return@launch
-                    playbackSeries = series; playbackEpisode = choice.name
+                    playbackSeries = series; playbackEpisode = choice.name; playbackSeriesSource = seriesSource
                     _nextVodEpisode.value = series?.let { VodEpisodeChoices.next(VodEpisodeChoices.of(it.movie), choice.name)?.name }
                     stopPlayback(false)
                     val first = items.first()
@@ -301,6 +307,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun advanceVodEpisode() {
         val series = playbackSeries ?: return
+        val source = playbackSeriesSource
         val current = playbackEpisode ?: return
         val next = VodEpisodeChoices.next(VodEpisodeChoices.of(series.movie), current) ?: return
         if (_vodSelecting.value || !appForeground) return
@@ -310,13 +317,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             vodChoiceJob = viewModelScope.launch {
                 _vodSelecting.value = true
                 try {
-                    val fresh = unifiedDetails(series)
+                    val fresh = unifiedDetails(series, source)
                     ensureActive()
                     if (token != vodChoiceGeneration || !appForeground || vodActive?.state?.value?.item?.key != oldKey) return@launch
                     val chosen = VodEpisodeChoices.of(fresh.movie).singleOrNull { VodEpisodeChoices.identity(it.name) == VodEpisodeChoices.identity(next.name) }
                         ?: throw IllegalArgumentException("下一集暂未更新")
                     vodChoiceJob = null
-                    openUnifiedChoice(chosen, fresh.id + ":" + VodEpisodeChoices.identity(chosen.name), fresh.movie.name + " · " + chosen.name)
+                    openUnifiedChoice(chosen, fresh.id + ":" + VodEpisodeChoices.identity(chosen.name), fresh.movie.name + " · " + chosen.name, source)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { vodActive?.notice("下一集暂不可用，可返回片库重试；没有跳过缺失集数。") }
                 finally { if (token == vodChoiceGeneration) _vodSelecting.value = false }
