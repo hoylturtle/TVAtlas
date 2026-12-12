@@ -88,6 +88,42 @@ class ExitConfirmationTest {
         compose.onNodeWithTag("exit-cancel").assertDoesNotExist()
     }
 
+    @Test fun alternateRemoteDirectionsAndConfirmWorkInTheRealDialog() {
+        var prompt by mutableStateOf(true)
+        var exits = 0
+        var cancellations = 0
+        compose.setContent { AtlasTheme { CompositionLocalProvider(LocalTvMode provides true) {
+            if (prompt) ExitConfirmation({ cancellations++; prompt = false }, { exits++; prompt = false })
+        } } }
+        requireFocus("exit-cancel")
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        requireFocus("exit-confirm")
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        requireFocus("exit-cancel")
+        key(KeyEvent.KEYCODE_NUMPAD_6)
+        requireFocus("exit-confirm")
+        key(KeyEvent.KEYCODE_NUMPAD_4)
+        requireFocus("exit-cancel")
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        requireFocus("exit-confirm")
+        key(KeyEvent.KEYCODE_BUTTON_A)
+        compose.waitUntil(5000) { exits == 1 }
+        compose.runOnIdle { assertEquals(0, cancellations) }
+    }
+
+    @Test fun remoteCanChooseExitWhenVendorReportsTouchMode() {
+        var prompt by mutableStateOf(true)
+        var exits = 0
+        compose.setContent { AtlasTheme { CompositionLocalProvider(LocalTvMode provides false) {
+            if (prompt) ExitConfirmation({ prompt = false }, { exits++; prompt = false })
+        } } }
+        compose.onNodeWithTag("exit-cancel").assertExists()
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithTag("exit-confirm").assertIsSelected()
+        key(KeyEvent.KEYCODE_ENTER)
+        compose.waitUntil(5000) { exits == 1 }
+    }
+
     private fun requireFocus(tag: String) {
         compose.waitUntil(5000) { runCatching { compose.onNodeWithTag(tag).assertIsFocused() }.isSuccess }
         compose.onNodeWithTag(tag).assertIsFocused()
